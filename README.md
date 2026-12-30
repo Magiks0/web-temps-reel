@@ -24,3 +24,37 @@ Une branche par séance du fil rouge, chacune construite sur la précédente :
 | 8 | `seance-08-v3-fiabilite` | v3 | Autorisation, validation, débit, reprise, idempotence, note partagée |
 
 La documentation de conception se trouve dans `docs/`.
+
+## Démarrage (développement)
+
+Prérequis : Node.js 20 ou plus récent.
+
+```bash
+# Serveur (port 3000)
+cd server
+npm install
+npm run dev      # relance automatique (node --watch) ; `npm start` sans relance
+
+# Client (port 5173), dans un second terminal
+cd client
+npm install
+npm run dev
+```
+
+Ouvrir http://localhost:5173. Le serveur de développement Vite relaie `/api` vers le port 3000.
+
+## API (v0)
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| `POST` | `/api/messages` | Corps `{ "author": "...", "text": "..." }`. Réponse `201` avec `{ id, author, text, at }`, ou `400` |
+| `GET` | `/api/stream` | Flux SSE, un événement `message` par message. Reprise par l'en-tête `Last-Event-ID`, ou `?since=<id>` |
+
+Vérification rapide avec `curl` :
+
+```bash
+curl -N http://localhost:3000/api/stream                        # flux, reste ouvert
+curl -X POST http://localhost:3000/api/messages \
+  -H 'Content-Type: application/json' -d '{"author":"alice","text":"bonjour"}'
+curl -N -H 'Last-Event-ID: 1' http://localhost:3000/api/stream  # rejoue les id > 1
+```
