@@ -41,20 +41,34 @@ npm install
 npm run dev
 ```
 
-Ouvrir http://localhost:5173. Le serveur de développement Vite relaie `/api` vers le port 3000.
+Ouvrir http://localhost:5173, choisir un nom et cliquer sur « Se connecter ». Le serveur de
+développement Vite relaie la connexion WebSocket `/ws` vers le port 3000.
 
-## API (v0)
+## Protocole (v1)
 
-| Méthode | Route | Rôle |
+Une connexion WebSocket sur `/ws`. Les messages JSON `{ v, type, ref?, payload }` sont
+décrits dans [`docs/protocole-messages.md`](docs/protocole-messages.md) :
+`hello` → `welcome`, `message.send` → `message.created` (diffusé à tous), `error`.
+
+| Variable d'environnement (serveur) | Défaut | Rôle |
 |---|---|---|
-| `POST` | `/api/messages` | Corps `{ "author": "...", "text": "..." }`. Réponse `201` avec `{ id, author, text, at }`, ou `400` |
-| `GET` | `/api/stream` | Flux SSE, un événement `message` par message. Reprise par l'en-tête `Last-Event-ID`, ou `?since=<id>` |
+| `PORT` | `3000` | port HTTP et WebSocket |
+| `HEARTBEAT_MS` | `30000` | intervalle des ping de protocole |
 
-Vérification rapide avec `curl` :
+`GET /health` renvoie `{ status, connections }`.
+
+## Vérifications
 
 ```bash
-curl -N http://localhost:3000/api/stream                        # flux, reste ouvert
-curl -X POST http://localhost:3000/api/messages \
-  -H 'Content-Type: application/json' -d '{"author":"alice","text":"bonjour"}'
-curl -N -H 'Last-Event-ID: 1' http://localhost:3000/api/stream  # rejoue les id > 1
+cd server
+npm test          # tests unitaires de la validation (sans serveur)
+npm run check     # rejoue chaque exemple et cas d'erreur de la spécification sur le serveur seul
+```
+
+À la main, avec [`wscat`](https://www.npmjs.com/package/wscat) :
+
+```bash
+npx wscat -c ws://localhost:3000/ws
+> {"v":1,"type":"hello","payload":{"name":"alice"}}
+> {"v":1,"type":"message.send","payload":{"text":"bonjour"}}
 ```

@@ -346,3 +346,33 @@ Les flèches indiquent le sens : `→` client vers serveur, `←` serveur vers c
 | `POST /api/messages` `{"author":"alice","text":"bonjour"}` | après `hello` `{"name":"alice"}` : `{"v":1,"type":"message.send","payload":{"text":"bonjour"}}` |
 | SSE `event: message` / `data: {"id":1,"author":"alice","text":"bonjour","at":"…"}` | `{"v":1,"type":"message.created","payload":{"id":1,"author":"alice","text":"bonjour","at":"…"}}` |
 | réponse `400` `{"error":"…"}` | `{"v":1,"type":"error","payload":{"code":"INVALID_PAYLOAD","message":"…"}}` |
+
+---
+
+## 12. Écarts et précisions constatés à l'implémentation (séance 4)
+
+La v1 est conforme à cette spécification : `npm run check` (dans `server/`) rejoue chaque
+exemple et chaque cas d'erreur du §11 sur le serveur seul, soit 18 vérifications. La
+relecture « côté implémentation » a levé les ambiguïtés suivantes, qui font désormais
+partie de la spécification :
+
+| # | Ambiguïté ou écart | Règle retenue |
+|---|---|---|
+| 1 | « caractères » pour les longueurs de `name` et `text` | longueur **en unités UTF-16** (`String.length` en JavaScript, comme l'attribut HTML `maxlength`). Un émoji en compte 2. Le contrôle se fait **après** suppression des espaces de début et de fin |
+| 2 | `ref` renvoyé avec quelles erreurs ? | dès que la trame est un objet JSON, son `ref` valide est renvoyé avec **toute** erreur (`INVALID_ENVELOPE`, `UNKNOWN_TYPE`, `UNSUPPORTED_VERSION` compris), pas seulement avec `INVALID_PAYLOAD` |
+| 3 | `ref` invalide (nombre, chaîne vide, > 64 caractères) | ignoré, sans erreur : le message est traité comme s'il n'en avait pas |
+| 4 | ordre entre l'état de la connexion et la charge utile | l'état passe **avant** la charge utile : un `message.send` invalide envoyé avant `hello` reçoit `NOT_IDENTIFIED`, pas `INVALID_PAYLOAD` |
+| 5 | `UNKNOWN_TYPE` pour un type serveur envoyé par le client (`welcome`, `error`, `message.created`) | confirmé : un type n'est accepté que dans son sens |
+| 6 | exception inattendue dans le traitement d'un message | fermeture **1011** de cette seule connexion. Le processus et les autres clients ne sont pas affectés |
+| 7 | trame > 16 384 octets | le serveur ne voit jamais la trame : `ws` ferme en **1009** avant toute analyse. Aucun `error` JSON n'est envoyé |
+| 8 | délai du heartbeat | 30 s par défaut, réglable par la variable d'environnement `HEARTBEAT_MS`. Une connexion coupée par le heartbeat est vue en **1006** côté serveur (`terminate`, sans poignée de fermeture) |
+| 9 | raisons de fermeture (`reason`) | textes indicatifs (`hello attendu`, `UNSUPPORTED_VERSION`, `Arrêt du serveur`…), à **ne pas** analyser : seul le code compte |
+| 10 | fermeture volontaire du client | le client ferme en **1000** (déconnexion ou destruction du composant). Le serveur le journalise |
+| 11 | refus d'un envoi côté interface | le client associe l'`error` à son envoi par `ref` et **rend le texte** dans le champ de saisie |
+
+### Limite connue confirmée
+
+L'historique et la reprise de la v0 (`Last-Event-ID`) **ont disparu** : le serveur v1 ne
+conserve plus les messages. Un client qui se reconnecte (manuellement) ne voit que les
+messages postérieurs à son nouveau `welcome`. Le compteur `id` repart toujours à 1 au
+redémarrage du serveur.

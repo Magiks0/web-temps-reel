@@ -183,3 +183,32 @@ qu'il doit recharger l'historique.
   l'historique **dans le même flux** que le direct, ce qui évite le trou ou le doublon qu'on
   aurait avec un `GET /api/messages` suivi de l'ouverture du flux. `Last-Event-ID`, quand il
   est présent, est prioritaire sur `since`.
+
+---
+
+## Séance 4 — Ce que WebSocket a apporté et fait perdre (v1)
+
+### Apports, par rapport aux mesures de la v0
+
+| Aspect | v0 (SSE + POST) | v1 (WebSocket) |
+|---|---|---|
+| Connexions par onglet | 1 flux SSE + 1 requête HTTP par envoi | **1 seule connexion**, dans les deux sens |
+| Coût d'un envoi | requête HTTP complète (en-têtes, plusieurs centaines d'octets) | une trame : environ 60 octets d'enveloppe + le texte |
+| Identité | `author` répété dans chaque `POST` | déclarée **une fois** par connexion (`hello`), conservée par le serveur |
+| Erreurs | statut HTTP + corps libre | `error` avec un **code** que le programme exploite, et `ref` pour relier l'erreur à l'envoi |
+| Connexions mortes | invisibles côté serveur jusqu'à l'échec d'une écriture | **détectées** par le heartbeat ping/pong (30 à 60 s) |
+| Limite de 6 connexions par domaine | atteinte au 7ᵉ onglet en HTTP/1.1 | ne s'applique pas aux WebSocket |
+| Prêt pour la saisie en cours, la note… | chaque signal = une requête HTTP | une trame de plus sur la même connexion |
+
+### Pertes
+
+- **Reconnexion automatique** : `EventSource` retentait seul. Avec WebSocket, une connexion
+  fermée le reste. La v1 demande à l'utilisateur de cliquer sur « Se reconnecter ».
+- **Reprise des messages manqués** : `Last-Event-ID` était natif. Il faut maintenant un
+  message `resume` et un historique côté serveur (séance 8).
+- **Simplicité** : il a fallu écrire l'enveloppe, la validation, l'aiguillage par type,
+  l'identification, les codes d'erreur et de fermeture, le heartbeat. Tout cela était
+  inutile ou fourni par HTTP en v0 (voir `docs/notes-v1.md`).
+- **Outillage** : `curl` ne suffit plus pour tester, il faut `wscat` ou un script.
+- **Proxys et répartiteurs** : la connexion passe par un `Upgrade` HTTP que chaque proxy
+  doit relayer (option `ws: true` de Vite, configuration future du répartiteur).

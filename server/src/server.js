@@ -7,9 +7,10 @@ import { attachWebSocket } from './wsServer.js';
  * scripts de vérification, qui le démarrent sur un port libre.
  */
 export function createServer(options = {}) {
-  const { app, broadcaster } = createApp();
+  let ws = null;
+  const app = createApp({ getConnections: () => ws?.size ?? 0 });
   const httpServer = createHttpServer(app);
-  const ws = attachWebSocket(httpServer, options);
+  ws = attachWebSocket(httpServer, options);
 
   return {
     httpServer,
@@ -18,7 +19,6 @@ export function createServer(options = {}) {
       return new Promise((resolve) => httpServer.listen(port, () => resolve(httpServer.address())));
     },
     async close() {
-      broadcaster.closeAll();
       await ws.close();
       await new Promise((resolve) => httpServer.close(() => resolve()));
     },
