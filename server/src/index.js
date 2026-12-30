@@ -2,7 +2,9 @@ import { createServer } from './server.js';
 
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10);
 
-const server = createServer();
+const server = createServer({
+  heartbeatMs: Number.parseInt(process.env.HEARTBEAT_MS ?? '30000', 10),
+});
 
 server.listen(PORT).then(() => {
   console.log(`[server] à l'écoute sur http://localhost:${PORT} (WebSocket : /ws)`);

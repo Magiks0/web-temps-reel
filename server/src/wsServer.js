@@ -15,12 +15,20 @@ import { createStore } from './store.js';
  *
  * État par connexion (créé à l'ouverture, supprimé à la fermeture) :
  *   - name       : nom déclaré par `hello`, null tant que la connexion n'est pas identifiée ;
- *   - helloTimer : minuteur de fermeture si `hello` n'arrive pas à temps.
+ *   - helloTimer : minuteur de fermeture si `hello` n'arrive pas à temps ;
+ *   - isAlive    : heartbeat. Mis à false à chaque ping envoyé, remis à true à la réception
+ *                  du pong. Encore false au ping suivant → connexion morte, coupée.
  * Oublier de le supprimer à la fermeture = fuite mémoire et diffusion vers des sockets fermés.
  */
 export function attachWebSocket(
   httpServer,
-  { path = '/ws', helloTimeoutMs = 10_000, store = createStore(), log = console.log } = {},
+  {
+    path = '/ws',
+    helloTimeoutMs = 10_000,
+    heartbeatMs = 30_000,
+    store = createStore(),
+    log = console.log,
+  } = {},
 ) {
   const wss = new WebSocketServer({
     server: httpServer,
@@ -29,7 +37,7 @@ export function attachWebSocket(
     maxPayload: LIMITS.maxFrameBytes,
   });
 
-  /** @type {Map<WebSocket, { name: string | null, helloTimer: NodeJS.Timeout | null }>} */
+  /** @type {Map<WebSocket, { id: number, name: string | null, helloTimer: NodeJS.Timeout | null, isAlive: boolean }>} */
   const connections = new Map();
   let nextConnectionId = 1;
 
@@ -108,13 +116,18 @@ export function attachWebSocket(
   }
 
   wss.on('connection', (ws) => {
-    const state = { id: nextConnectionId++, name: null, helloTimer: null };
+    const state = { id: nextConnectionId++, name: null, helloTimer: null, isAlive: true };
     connections.set(ws, state);
     log(`[ws] #${state.id} ouverte (${connections.size} connexion(s))`);
 
     state.helloTimer = setTimeout(() => {
       ws.close(CLOSE.HELLO_TIMEOUT, 'hello attendu');
     }, helloTimeoutMs);
+
+    // Pong de protocole : réponse automatique du navigateur (ou de `ws`) à notre ping.
+    ws.on('pong', () => {
+      state.isAlive = true;
+    });
 
     ws.on('message', (data, isBinary) => {
       // Aucune exception ne doit remonter jusqu'à la boucle d'événements : elle arrêterait
@@ -139,6 +152,26 @@ export function attachWebSocket(
       log(`[ws] #${state.id} fermée, code ${code} (${connections.size} connexion(s))`);
     });
   });
+
+  // --- Heartbeat --------------------------------------------------------------------
+  // Une connexion dont le pair a disparu sans fermeture (câble débranché, veille, processus
+  // tué) peut rester ouverte indéfiniment côté serveur : TCP ne le signale pas. On envoie
+  // un ping de protocole à chaque tour ; sans pong avant le tour suivant, on coupe.
+  const heartbeat = setInterval(() => {
+    for (const [ws, state] of connections) {
+      if (!state.isAlive) {
+        log(`[ws] #${state.id} sans réponse au ping, coupée`);
+        ws.terminate(); // pas de poignée de fermeture : le pair ne répond plus
+        continue;
+      }
+      state.isAlive = false;
+      ws.ping();
+    }
+  }, heartbeatMs);
+
+  // Sans cet arrêt, le minuteur garderait le processus en vie après la fermeture du serveur
+  // et continuerait à parcourir des connexions déjà fermées.
+  wss.on('close', () => clearInterval(heartbeat));
 
   return {
     wss,
